@@ -1,14 +1,23 @@
 
 const express = require('express');
+const routes = require('./routes');
 
 const app = express();
 
-// Permite ler o corpo das requisições em JSON (req.body)
+// Permite receber requisições com JSON
 app.use(express.json());
 
-// Rota de teste: confirma que a API está no ar
+// Rota principal para verificar se a API está funcionando
 app.get('/api', (req, res) => {
-  res.json({ success: true, data: { name: 'Fitinity Community API' } });
+  res.json({
+    success: true,
+    data: {
+      name: 'Fitinity Community API',
+    },
+  });
 });
+
+// Registra as demais rotas da aplicação
+app.use('/api', routes);
 
 module.exports = app;

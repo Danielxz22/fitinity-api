@@ -1,0 +1,11 @@
+
+const { Router } = require('express');
+const authController = require('../controllers/auth.controller');
+
+const router = Router();
+
+router.post('/register', authController.register);
+/*Isso significa que, quando alguém fizer uma requisição POST para /register, o Express executará a função register do nosso controller.
+A rota não precisa conhecer os detalhes de validação, banco de dados ou bcrypt. Ela apenas direciona a requisição.*/
+
+module.exports = router;
