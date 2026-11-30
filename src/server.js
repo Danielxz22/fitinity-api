@@ -10,7 +10,18 @@ const PORT = process.env.PORT || 3000;
 //A ordem dessas operações é importante:
 
 async function bootstrap() {
-  try {
+  try { 
+    /*process.env.JWT_SECRET
+    O Node.js utiliza process.env para acessar variáveis de ambiente.
+    Quando escrevemos isso, estamos buscando o valor configurado no .env.
+    !process.env.JWT_SECRET
+    O ! significa negação. Estamos perguntando: "Não existe um valor configurado para JWT_SECRET?"
+    throw new Error(...) = O throw lança um erro e interrompe a execução normal da função.
+    Assim, a API não continuará inicializando sem a configuração necessária.*/   
+    if (!process.env.JWT_SECRET) {
+        throw new Error('JWT_SECRET não definido no .env');
+    }
+
     // 1. Criar o banco caso não exista
     await ensureDatabase(); //ensureDatabase(): garante que o banco exista.
 

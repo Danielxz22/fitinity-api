@@ -3,6 +3,7 @@
 Nesse caso, ele recebe os dados do cadastro, valida, verifica a existência do e-mail, gera o hash e salva o usuário.*/
 const bcrypt = require('bcryptjs');
 const { User } = require('../models');
+const jwt = require('jsonwebtoken');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -133,4 +134,78 @@ async function register(req, res) {
   }
 }
 
-module.exports = { register };
+// Controller responsável pelo login
+async function login(req, res) {
+  try {
+    const { email, password } = req.body || {};
+
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({
+        success: false,
+        error: { message: 'Informe e-mail e senha.' },
+      });
+    }
+    
+
+    /*Aqui usamos o Sequelize para procurar um usuário pelo e-mail.
+    findOne(): procura um único registro.
+    where: define a condição da busca.
+    trim(): remove espaços no começo e no final.
+    toLowerCase(): transforma o e-mail em letras minúsculas.
+    O await espera a consulta ao banco terminar */
+    const user = await User.findOne({
+      where: { email: email.trim().toLowerCase() },
+    });
+
+    // bcrypt.compare confere a senha digitada com o hash salvo
+    const passwordOk = user
+      ? await bcrypt.compare(password, user.password_hash)
+      : false;
+      /*no cadastro não salvamos a senha original! Salvamos um hash gerado pelo bcrypt.
+      O bcrypt.compare() recebe: - A senha digitada pelo usuário. - O hash armazenado no banco.
+      Ele verifica se correspondem.
+      Não precisamos descriptografar o hash. O bcrypt faz a comparação de maneira apropriada.*/
+
+      // Mesma mensagem para "e-mail não existe" e "senha errada"
+    if (!passwordOk) {
+      return res.status(401).json({
+        success: false,
+        error: { message: 'E-mail ou senha inválidos.' },
+      });
+    }
+    /*O status HTTP 401 significa que a autenticação não foi realizada.
+    Perceba que utilizamos a mesma mensagem tanto para e-mail inexistente quanto para senha incorreta.
+    Isso evita revelar quais e-mails possuem cadastro na aplicação. */
+
+    // sub = "subject": quem é o dono do token
+    const token = jwt.sign({ sub: user.id }, process.env.JWT_SECRET, {
+      expiresIn: process.env.JWT_EXPIRES_IN || '1d',
+    });
+    /*Essa é a parte mais importante da implementação.
+    { sub: user.id }: informação que será colocada no payload. sub identifica o usuário dono do token.
+     process.env.JWT_SECRET: chave utilizada para assinar o token.
+     expiresIn: tempo de validade.*/
+
+    return res.status(200).json({
+      success: true,
+      message: 'Login realizado com sucesso.',
+      data: {
+        token,
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          avatar_url: user.avatar_url,
+        },
+      },
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({
+      success: false,
+      error: { message: 'Erro interno do servidor.' },
+    });
+  }
+}
+
+module.exports = { register, login };
