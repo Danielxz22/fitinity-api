@@ -3,10 +3,12 @@ Isso será útil quando adicionarmos outras funcionalidades, como usuários, pub
 const { Router } = require('express');
 const authRoutes = require('./auth.routes');
 const userRoutes = require('./user.routes');
+const postRoutes = require('./post.routes');
 
 const router = Router();
 
 router.use('/auth', authRoutes);
 router.use('/users', userRoutes);
+router.use('/posts', postRoutes); // Estamos dizendo ao Express: "Todas as requisições que começarem com /posts devem ser encaminhadas para postRoutes."
 
 module.exports = router;
