@@ -6,8 +6,14 @@ const cors = require('cors');
 const routes = require('./routes');
 const { apiLimiter } = require('./middlewares/rateLimit');
 const { notFound, errorHandler } = require('./middlewares/error');
+const swaggerUi = require('swagger-ui-express');
+const openapi = require('./docs/openapi');
 
 const app = express();
+
+// Documentação. Fica ANTES do helmet porque o Swagger UI usa scripts inline,
+// que a política de segurança do helmet bloquearia (tela em branco).
+app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openapi, { customSiteTitle: 'Fitinity API' }));
 
 // Cabeçalhos de segurança. O CORP "cross-origin" permite que um front-end
 // em outro endereço exiba as imagens de /uploads.

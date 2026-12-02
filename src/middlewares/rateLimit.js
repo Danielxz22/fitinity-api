@@ -5,6 +5,7 @@ function createLimiter({ windowMs, limit, message }) {
     return rateLimit({
         windowMs,
         limit,
+        skip: () => process.env.NODE_ENV === 'test', // Como o teste vai fazer várias requisições seguidas em milissegundos, essa linha avisa o limitador para não bloquear quando o ambiente for test.        
         standardHeaders: true, // envia RateLimit-* nos headers
         legacyHeaders: false,
         handler: (req, res) => {
