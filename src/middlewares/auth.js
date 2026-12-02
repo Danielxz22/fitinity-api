@@ -38,10 +38,13 @@ async function auth(req, res, next) {
             Assinatura: verifica se o token foi assinado com o segredo correto e não foi adulterado.
             Expiração: verifica se o token ainda está dentro do prazo de validade.
             Se alguma dessas verificações falhar, a função lança um erro.*/
-            payload = jwt.verify(token, process.env.JWT_SECRET);
+
+            payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] }); /**Correção de segurança: Travar o algoritmo do Token JWT utilizando o algoritmo HS256. Impede falhas graves onde invasores tentam forjar tokens alterando o cabeçalho do JWT para alg: none ou trocando o tipo de criptografia.**/
+
             /*token: o token recebido no cabeçalho.
             process.env.JWT_SECRET: nosso segredo utilizado para verificar a assinatura.
             payload: recebe os dados que estavam dentro do token, depois que a verificação é aprovada. */            
+
         } catch (err) {
             return res.status(401).json({                
                 success: false,

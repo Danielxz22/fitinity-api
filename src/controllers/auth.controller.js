@@ -5,15 +5,19 @@ const bcrypt = require('bcryptjs');
 const { User } = require('../models');
 const jwt = require('jsonwebtoken');
 
+// correção de segurança: Brecha de timing no login
+// Hash "de mentirinha" para gastar o mesmo tempo quando o e-mail não existe
+const DUMMY_HASH = bcrypt.hashSync('senha-falsa-para-igualar-tempo', 10);
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // Valida os dados recebidos no cadastro
 function validateRegister({ name, email, password }) {
-    /*Essa função verifica se os dados estão dentro das regras que definimos. Por exemplo:
-    Nome precisa ter entre 2 e 100 caracteres.
-    E-mail precisa ter formato válido.
-    Senha precisa ter pelo menos 8 caracteres.
-    Também verificamos o limite de 72 bytes do bcrypt, pois ele não considera corretamente o restante de senhas maiores que esse limite*/
+  /*Essa função verifica se os dados estão dentro das regras que definimos. Por exemplo:
+  Nome precisa ter entre 2 e 100 caracteres.
+  E-mail precisa ter formato válido.
+  Senha precisa ter pelo menos 8 caracteres.
+  Também verificamos o limite de 72 bytes do bcrypt, pois ele não considera corretamente o restante de senhas maiores que esse limite*/
 
   const details = [];
 
@@ -145,7 +149,6 @@ async function login(req, res) {
         error: { message: 'Informe e-mail e senha.' },
       });
     }
-    
 
     /*Aqui usamos o Sequelize para procurar um usuário pelo e-mail.
     findOne(): procura um único registro.
@@ -157,17 +160,22 @@ async function login(req, res) {
       where: { email: email.trim().toLowerCase() },
     });
 
-    // bcrypt.compare confere a senha digitada com o hash salvo
-    const passwordOk = user
-      ? await bcrypt.compare(password, user.password_hash)
-      : false;
-      /*no cadastro não salvamos a senha original! Salvamos um hash gerado pelo bcrypt.
-      O bcrypt.compare() recebe: - A senha digitada pelo usuário. - O hash armazenado no banco.
-      Ele verifica se correspondem.
-      Não precisamos descriptografar o hash. O bcrypt faz a comparação de maneira apropriada.*/
 
-      // Mesma mensagem para "e-mail não existe" e "senha errada"
-    if (!passwordOk) {
+    // bcrypt.compare confere a senha digitada com o hash salvo
+    // Roda o bcrypt SEMPRE, existindo o usuário ou não
+    const passwordOk = await bcrypt.compare( //*Correções pequenas de segurança: Proteção contra ataque de tempo (Timing Attack) no Login
+      password,
+      user ? user.password_hash : DUMMY_HASH
+    );
+    /*no cadastro não salvamos a senha original! Salvamos um hash gerado pelo bcrypt.
+    O bcrypt.compare() recebe: - A senha digitada pelo usuário. - O hash armazenado no banco.
+    Ele verifica se correspondem.
+    Não precisamos descriptografar o hash. O bcrypt faz a comparação de maneira apropriada.*/
+
+
+    // Mesma mensagem para "e-mail não existe" e "senha errada"
+    if (!user || !passwordOk) { //*Correção de segurança (o if que já existia, agora com !user ||).      
+      //Sem isso, "e-mail inexistente" respondia mais rápido que "senha errada", e dava para descobrir quais e-mails têm conta medindo o tempo.
       return res.status(401).json({
         success: false,
         error: { message: 'E-mail ou senha inválidos.' },
@@ -177,14 +185,18 @@ async function login(req, res) {
     Perceba que utilizamos a mesma mensagem tanto para e-mail inexistente quanto para senha incorreta.
     Isso evita revelar quais e-mails possuem cadastro na aplicação. */
 
-    // sub = "subject": quem é o dono do token
+
+    // *Correção de segurança: Travar o algoritmo do Token JWT para aceitar apenas esse algoritmo: HS256
+    // Impede falhas graves onde invasores tentam forjar tokens alterando o cabeçalho do JWT para alg: none ou trocando o tipo de criptografia.
     const token = jwt.sign({ sub: user.id }, process.env.JWT_SECRET, {
+      algorithm: 'HS256',
       expiresIn: process.env.JWT_EXPIRES_IN || '1d',
     });
     /*Essa é a parte mais importante da implementação.
     { sub: user.id }: informação que será colocada no payload. sub identifica o usuário dono do token.
      process.env.JWT_SECRET: chave utilizada para assinar o token.
      expiresIn: tempo de validade.*/
+
 
     return res.status(200).json({
       success: true,
@@ -199,6 +211,7 @@ async function login(req, res) {
         },
       },
     });
+
   } catch (error) {
     console.error(error);
     return res.status(500).json({
