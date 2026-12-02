@@ -1,8 +1,10 @@
 /*require('../models'): importa o conteúdo exportado pelo diretório de models.
 { Post, User }: utiliza desestruturação para extrair especificamente os models Post e User.
 Post: representa as publicações no banco de dados. Vamos utilizá-lo para criar, consultar, editar e excluir posts.
-User: representa os usuários. Vamos utilizá-lo para buscar informações do autor de cada publicação.*/
-const { Post, User } = require('../models');
+User: representa os usuários. Vamos utilizá-lo para buscar informações do autor de cada publicação.
+Like: para contar curtidas e descobrir se o usuário curtiu.
+Comment: para contar comentários.*/
+const { Post, User, Like, Comment } = require('../models');
 
 // Dados do autor que podem aparecer junto com o post (nunca o password_hash)
 const authorInclude = {
@@ -15,6 +17,52 @@ as: 'author': informa o apelido (alias) desse relacionamento. Ele precisa corres
 attributes: determina quais colunas queremos buscar do usuário.
 
 Por que usar attributes? Não queremos retornar todas as informações de uma tabela quando alguém consultar uma publicação. Principalmente o password_hash, que nunca deve ser exposto na API.*/
+
+async function withCounters(posts, userId) {
+    const ids = posts.map((p) => p.id); // Identificar os posts extraindo os IDs de todas as publicações.
+
+    if (ids.length === 0) return [];
+
+    const [likes, comments, mine] = await Promise.all([
+        /*Promise.all() Executa três consultas ao banco em paralelo:
+        likes: conta as curtidas de cada publicação.
+        comments: conta os comentários de cada publicação.
+        mine: descobre quais publicações foram curtidas pelo usuário atual.
+        Isso evita executar as consultas uma por uma. */
+        Like.findAll({
+            where: { post_id: ids },
+            attributes: ['post_id', [Like.sequelize.fn('COUNT', '*'), 'total']],
+            group: ['post_id'],
+            raw: true,
+        }),
+
+        Comment.findAll({
+            where: { post_id: ids },
+            attributes: ['post_id', [Comment.sequelize.fn('COUNT', '*'), 'total']],
+            group: ['post_id'],
+            raw: true,
+        }),
+
+        Like.findAll({
+            where: { post_id: ids, user_id: userId },
+            attributes: ['post_id'],
+            raw: true,
+        }),
+    ]);
+
+    // Map e Set são estruturas do JavaScript para organizar e consultar informações rapidamente.
+    const likesMap = new Map(likes.map((l) => [l.post_id, Number(l.total)]));// likesMap: guarda a quantidade de curtidas por publicação.
+    const commentsMap = new Map(comments.map((c) => [c.post_id, Number(c.total)])); // commentsMap: guarda a quantidade de comentários.
+    const likedSet = new Set(mine.map((l) => l.post_id)); // likedSet: guarda os IDs das publicações que o usuário já curtiu.
+
+    return posts.map((p) => ({
+        ...p.toJSON(),
+        // Cada publicação recebe três propriedades novas \/
+        likes_count: likesMap.get(p.id) || 0,
+        comments_count: commentsMap.get(p.id) || 0,
+        liked_by_me: likedSet.has(p.id),
+    }));
+}
 
 
 /*O que essa função faz? Ela recebe o conteúdo de uma publicação e verifica se ele é válido.
@@ -171,7 +219,11 @@ async function list(req, res) {
         return res.status(200).json({
             success: true,
             data: {
-                posts: rows, // posts: as publicações encontradas.
+                posts: await withCounters(rows, req.user.id), // antes de retornar, chamamos withCounters() para acrescentar os três campos:
+                // likes_count
+                // comments_count
+                // liked_by_me
+                // O req.user.id identifica quem está consultando o feed.
                 pagination: { // pagination: informações sobre a paginação.
                     page,
                     limit,
@@ -193,106 +245,110 @@ async function list(req, res) {
 
 // GET /api/posts/:id
 async function getOne(req, res) { // Essa função será responsável por buscar uma publicação específica pelo ID.
-  try {
-    const post = await findPostOr404(req, res); // Reaproveitando findPostOr404()
-    /*Ela já faz todo o trabalho de: Extrair o ID da URL. Validar se ele é um número inteiro positivo.
-    Consultar a publicação no banco. Carregar os dados do autor. Retornar 404 caso não encontre.
+    try {
+        const post = await findPostOr404(req, res); // Reaproveitando findPostOr404()
+        /*Ela já faz todo o trabalho de: Extrair o ID da URL. Validar se ele é um número inteiro positivo.
+        Consultar a publicação no banco. Carregar os dados do autor. Retornar 404 caso não encontre.
+    
+        Então, por que escrever tudo novamente? Não precisamos!
+        Isso é chamado de reutilização de código: criamos uma função com uma responsabilidade específica e podemos utilizá-la em diferentes partes do sistema. */
 
-    Então, por que escrever tudo novamente? Não precisamos!
-    Isso é chamado de reutilização de código: criamos uma função com uma responsabilidade específica e podemos utilizá-la em diferentes partes do sistema. */
+        if (!post) return; /*Se findPostOr404() não encontrar a publicação, ela retorna null.
+        O !post identifica essa situação e o return interrompe a execução do controller.
+        Assim, não tentamos retornar uma publicação inexistente. */
 
-    if (!post) return; /*Se findPostOr404() não encontrar a publicação, ela retorna null.
-    O !post identifica essa situação e o return interrompe a execução do controller.
-    Assim, não tentamos retornar uma publicação inexistente. */
+        const [withData] = await withCounters([post], req.user.id);
+        /*withCounters([post], req.user.id): envia a publicação e o ID do usuário para nossa função auxiliar.
+        [withData]: pega a publicação já enriquecida com os contadores.*/
+        return res.status(200).json({
+            success: true,
+            data: { post: withData }, // post: withData: retorna a publicação com os novos campos.
+        });
 
-    return res.status(200).json({ success: true, data: { post } }); 
-    /*Se chegamos até aqui, significa que a publicação existe.
-    O status 200 significa OK, indicando que a requisição foi processada com sucesso. */
-
-  } catch (error) { // O restante do código é o try/catch que já conhecemos.
-    console.error(error);
-    return res.status(500).json({
-      success: false,
-      error: { message: 'Erro interno do servidor.' },
-    });
-  }
+    } catch (error) { // O restante do código é o try/catch que já conhecemos.
+        console.error(error);
+        return res.status(500).json({
+            success: false,
+            error: { message: 'Erro interno do servidor.' },
+        });
+    }
 }
 
 
 // PUT /api/posts/:id
 async function update(req, res) {
-  try {
-    const post = await findPostOr404(req, res); // Primeiro buscamos a publicação pelo ID.
-    if (!post) return; // Se ela não existir, a função auxiliar responde com 404 e interrompemos a execução.
+    try {
+        const post = await findPostOr404(req, res); // Primeiro buscamos a publicação pelo ID.
+        if (!post) return; // Se ela não existir, a função auxiliar responde com 404 e interrompemos a execução.
 
-    if (!ensureOwner(req, res, post)) return; // Aqui reutilizamos nossa função ensureOwner(). Ela compara: Se os IDs forem diferentes, retorna 403 e interrompemos a operação.
+        if (!ensureOwner(req, res, post)) return; // Aqui reutilizamos nossa função ensureOwner(). Ela compara: Se os IDs forem diferentes, retorna 403 e interrompemos a operação.
 
-    const { content, image_url } = req.body || {}; // Aqui fazemos exatamente o que fizemos na função create():
-    const details = validateContent(content); // Extraímos o conteúdo e a imagem. Validamos o conteúdo. Verificamos se existem erros.
+        const { content, image_url } = req.body || {}; // Aqui fazemos exatamente o que fizemos na função create():
+        const details = validateContent(content); // Extraímos o conteúdo e a imagem. Validamos o conteúdo. Verificamos se existem erros.
 
-    if (details.length > 0) { // Se houver erros:
-      return res.status(400).json({ // Retornamos 400 Bad Request.
-        success: false,
-        error: { message: 'Dados inválidos.', details },
-      });
+        if (details.length > 0) { // Se houver erros:
+            return res.status(400).json({ // Retornamos 400 Bad Request.
+                success: false,
+                error: { message: 'Dados inválidos.', details },
+            });
+        }
+
+        post.content = content.trim(); // Lembra que post contém o registro encontrado no banco? Quando fazemos essa atribuição, estamos modificando o atributo content daquele objeto do Sequelize.
+
+        if (image_url !== undefined) { // Por que verificar !== undefined?
+            post.image_url = typeof image_url === 'string' ? image_url : null; // Porque queremos diferenciar duas situações:
+            // O cliente não enviou image_url: mantemos a imagem anterior.
+            // O cliente enviou image_url: atualizamos a imagem.
+        }
+        await post.save(); /*Até agora, modificamos os atributos do objeto em memória.
+        O método .save() persiste essas alterações no banco de dados. Sem ele, as mudanças feitas no objeto não seriam salvas no banco.
+        O Sequelize também atualiza automaticamente o campo updated_at, caso seu model esteja configurado para utilizar timestamps.*/
+
+        return res.status(200).json({ // Se tudo deu certo, retornamos HTTP 200 e a publicação atualizada.
+            success: true,
+            message: 'Publicação atualizada com sucesso.',
+            data: { post },
+        }); // Uma observação: se o conteúdo for inválido, retornamos 400. A validação acontece depois da verificação de propriedade, conforme a ordem definida pelo Claudio.
+
+
+    } catch (error) {
+        console.error(error);
+        return res.status(500).json({
+            success: false,
+            error: { message: 'Erro interno do servidor.' },
+        });
     }
-
-    post.content = content.trim(); // Lembra que post contém o registro encontrado no banco? Quando fazemos essa atribuição, estamos modificando o atributo content daquele objeto do Sequelize.
-
-    if (image_url !== undefined) { // Por que verificar !== undefined?
-      post.image_url = typeof image_url === 'string' ? image_url : null; // Porque queremos diferenciar duas situações:
-      // O cliente não enviou image_url: mantemos a imagem anterior.
-      // O cliente enviou image_url: atualizamos a imagem.
-    }
-    await post.save(); /*Até agora, modificamos os atributos do objeto em memória.
-    O método .save() persiste essas alterações no banco de dados. Sem ele, as mudanças feitas no objeto não seriam salvas no banco.
-    O Sequelize também atualiza automaticamente o campo updated_at, caso seu model esteja configurado para utilizar timestamps.*/
-
-    return res.status(200).json({ // Se tudo deu certo, retornamos HTTP 200 e a publicação atualizada.
-      success: true,
-      message: 'Publicação atualizada com sucesso.',
-      data: { post },
-    }); // Uma observação: se o conteúdo for inválido, retornamos 400. A validação acontece depois da verificação de propriedade, conforme a ordem definida pelo Claudio.
-
-
-  } catch (error) {
-    console.error(error);
-    return res.status(500).json({
-      success: false,
-      error: { message: 'Erro interno do servidor.' },
-    });
-  }
 }
 
 
 // DELETE /api/posts/:id
 async function remove(req, res) {
-  try {
+    try {
 
-    const post = await findPostOr404(req, res); // Novamente, reutilizamos nossa função auxiliar.    
-    if (!post) return; // Ela verifica se o ID é válido e se a publicação existe.
-    // Se não existir, retornamos 404.
+        const post = await findPostOr404(req, res); // Novamente, reutilizamos nossa função auxiliar.    
+        if (!post) return; // Ela verifica se o ID é válido e se a publicação existe.
+        // Se não existir, retornamos 404.
 
-    if (!ensureOwner(req, res, post)) return; /*Aqui verificamos se o usuário autenticado é o dono da publicação.
-    Se não for, retornamos 403 e interrompemos a execução.
-    Essa verificação é fundamental: não queremos que qualquer usuário consiga excluir publicações de outras pessoas. */
+        if (!ensureOwner(req, res, post)) return; /*Aqui verificamos se o usuário autenticado é o dono da publicação.
+        Se não for, retornamos 403 e interrompemos a execução.
+        Essa verificação é fundamental: não queremos que qualquer usuário consiga excluir publicações de outras pessoas. */
 
-    await post.destroy(); // O método .destroy() do Sequelize exclui o registro correspondente do banco de dados. É importante lembrar que estamos utilizando await porque a exclusão também é uma operação assíncrona.
+        await post.destroy(); // O método .destroy() do Sequelize exclui o registro correspondente do banco de dados. É importante lembrar que estamos utilizando await porque a exclusão também é uma operação assíncrona.
 
-    return res.status(200).json({ // Se tudo ocorrer corretamente, retornamos HTTP 200.
-      success: true,
-      message: 'Publicação removida com sucesso.',
-    }); // Uma observação: depois de excluir a publicação, não precisamos retornar o objeto inteiro. Basta informar que a operação foi concluída.
+        return res.status(200).json({ // Se tudo ocorrer corretamente, retornamos HTTP 200.
+            success: true,
+            message: 'Publicação removida com sucesso.',
+        }); // Uma observação: depois de excluir a publicação, não precisamos retornar o objeto inteiro. Basta informar que a operação foi concluída.
 
 
-  } catch (error) {
-    // O try/catch segue o mesmo padrão das funções anteriores. Se acontecer um erro inesperado durante a exclusão, retornamos HTTP 500.
-    console.error(error);
-    return res.status(500).json({
-      success: false,
-      error: { message: 'Erro interno do servidor.' },
-    });
-  }
+    } catch (error) {
+        // O try/catch segue o mesmo padrão das funções anteriores. Se acontecer um erro inesperado durante a exclusão, retornamos HTTP 500.
+        console.error(error);
+        return res.status(500).json({
+            success: false,
+            error: { message: 'Erro interno do servidor.' },
+        });
+    }
 }
 
 module.exports = { create, list, getOne, update, remove }; // Exportando para que outros arquivos possam importá-lo. É o mesmo princípio de exportação que utilizamos nos outros controllers e models.

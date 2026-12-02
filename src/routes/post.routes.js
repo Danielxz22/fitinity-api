@@ -4,6 +4,9 @@ const auth = require('../middlewares/auth'); /* Aqui importamos o middleware de 
 Ele verifica o token JWT enviado pelo cliente e identifica qual usuário está fazendo a requisição.
 Se o token for inválido ou não existir, a requisição é interrompida com erro 401.*/
 const postController = require('../controllers/post.controller'); // Aqui importamos as funções do post.controller. Assim, podemos associar cada rota à função responsável por executar sua lógica.
+const likeController = require('../controllers/like.controller');
+const commentController = require('../controllers/comment.controller');
+
 
 const router = Router(); // Criamos uma instância do Router. É através dela que vamos registrar nossas rotas.
 
@@ -24,7 +27,18 @@ POST            /               create
 GET             /               list
 GET             /:id            getOne
 PUT             /:id            update
-DELETE          /:id            remove
-*/
+DELETE          /:id            remove      */
+
+router.post('/:id/like', likeController.like);
+router.delete('/:id/like', likeController.unlike);
+router.post('/:id/comments', commentController.create);
+router.get('/:id/comments', commentController.list);
+/*conectando os métodos HTTP às funções que acabamos de criar.
+Método          Rota            Função
+POST            /:id/like       Curtir
+DELETE          /:id/like       Descurtir
+POST            /:id/comments   Criar comentário
+GET             /:id/comments   Listar comentários    */
 
 module.exports = router; // Exportamos o Router para que outro arquivo possa importá-lo. É o mesmo princípio de exportação que utilizamos nos controllers e models.
+
